@@ -55,8 +55,10 @@ rsycCheckEcodistricts <- function(v) {
   if (!idc %in% names(v))
     stop("yieldCurves_RSYC: the ecodistrict polygons lack column ", idc, call. = FALSE)
   raw <- v[[idc, drop = TRUE]]
-  num <- suppressWarnings(as.numeric(as.character(raw)))
-  if (anyNA(num) || any(num != round(num)) || any(abs(num) > .Machine$integer.max))
+  # numbers are checked as they are (as.character() would round e.g. 962 + 2^-43 to "962");
+  # text is parsed first
+  num <- if (is.numeric(raw)) as.numeric(raw) else suppressWarnings(as.numeric(as.character(raw)))
+  if (anyNA(num) || any(abs(num - round(num)) > 0) || any(abs(num) > .Machine$integer.max))
     stop("yieldCurves_RSYC: the ecodistrict polygons have NA or non-whole-number ", idc,
          " values", call. = FALSE)
   id <- as.integer(num)
@@ -138,7 +140,10 @@ rsycSameGrid <- function(grid, r) {
   g <- rsycGrid(r)
   if (g$nrows != grid$nrows || g$ncols != grid$ncols)
     return(sprintf("%d x %d cells, not %d x %d", g$nrows, g$ncols, grid$nrows, grid$ncols))
-  tol <- 1e-6 * max(abs(grid$extent[2] - grid$extent[1]), abs(grid$extent[4] - grid$extent[3]))
+  # tolerance: floating-point noise relative to the cell size (not the raster's span, which
+  # would let a large raster shift by metres)
+  res <- min((grid$extent[2] - grid$extent[1]) / grid$ncols, (grid$extent[4] - grid$extent[3]) / grid$nrows)
+  tol <- 1e-6 * res
   if (any(abs(g$extent - grid$extent) > tol))
     return(paste0("extent ", paste(format(g$extent, digits = 10), collapse = ", "), ", not ",
                   paste(format(grid$extent, digits = 10), collapse = ", ")))

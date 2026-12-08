@@ -86,6 +86,12 @@ test_that("classifier: stops when pixelGroupMap is not on the init grid (shifted
                                       ymax = 1e6 + 400, crs = "EPSG:3978", vals = 1L)),
                "not on the grid.*2 x 8 cells, not 4 x 4")
   expect_error(f(inv, cd, toyRaster(crs = "EPSG:3005")), "not on the grid.*another CRS")
+  ## a shift of 1/10 of a cell (10 m) stops too, also on a large raster (1000 km span, 100 m cells)
+  expect_error(f(inv, cd, terra::shift(r, dx = 10)), "not on the grid.*extent")
+  big <- terra::rast(nrows = 10000, ncols = 10000, xmin = 0, xmax = 1e6, ymin = 0, ymax = 1e6, crs = "EPSG:3978")
+  g <- rsycGrid(big)
+  expect_match(rsycSameGrid(g, terra::shift(big, dx = 10)), "extent")
+  expect_identical(rsycSameGrid(g, big), "")
   ## the same grid with other values is fine
   expect_silent(f(inv, cd, toyRaster(16:1)))
 })

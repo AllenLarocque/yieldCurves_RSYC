@@ -61,6 +61,10 @@ test_that("site layer: stops without the ID column or when no cell is in any eco
   v2 <- toyEcodistricts()
   v2$ecodistrict_id <- c(962.5, 981, 1000)
   expect_error(rsycSiteLayer(toyRaster(), v2, useCache = FALSE), "non-whole-number ecodistrict_id")
+  v2$ecodistrict_id <- c(962 + 2^-43, 981, 1000)  # as.character() would print "962"
+  expect_error(rsycSiteLayer(toyRaster(), v2, useCache = FALSE), "non-whole-number ecodistrict_id")
+  v2$ecodistrict_id <- c("962", "981", "1000")  # text IDs are parsed
+  expect_identical(as.vector(suppressMessages(rsycSiteLayer(toyRaster(), v2, useCache = FALSE))), toyCellIDs)
   v3 <- toyEcodistricts()
   v3$ecodistrict_id <- c(962L, 981L, 962L)
   expect_error(rsycSiteLayer(toyRaster(), v3, useCache = FALSE), "more than one row.*962")
