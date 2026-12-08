@@ -90,9 +90,9 @@ defineModule(sim, list(
     createsOutput("standClassifier", "function",
                   desc = paste("standClassifier(standInventory, cohortData, pixelGroupMap) for",
                                "standInventory_LandR: fills stratum <ecodistrict_id>|<speciesCode>",
-                               "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each stand's",
-                               "RSYC ecodistrict (the most common over its pixels) and the leading",
-                               "species of its LandR cohorts (makeRsycClassifier())."))
+                               "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each pixel's own",
+                               "RSYC ecodistrict and the leading species of its",
+                               "pixel group's LandR cohorts (makeRsycClassifier())."))
   )
 ))
 

@@ -64,7 +64,7 @@ test_that("init publishes yieldCurves, curveFallbacks, standClassifier and rsycC
   cd <- data.table::data.table(pixelGroup = 1:2, speciesCode = factor(c("Pice_mar", "Popu_tre")),
                                age = 40L, B = 5000L)
   res <- suppressMessages(expectMeetsClassifierContract(sim$standClassifier, toyInventory(cd, r), cd, r))
-  expect_identical(unique(res$curveID), c("RSYC|962|Pice_mar", "RSYC|962|Popu_tre"))
+  expect_identical(res$curveID, paste0("RSYC|", toyCellIDs, "|", rep(c("Pice_mar", "Popu_tre"), each = 8)))
   expect_true(all(res$curveID %in% yc$curveID))
 })
 

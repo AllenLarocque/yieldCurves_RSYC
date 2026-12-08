@@ -55,8 +55,9 @@ the polygons.
 | `stratum` | `<ecodistrict_id>\|<speciesCode>`, e.g. `962\|Pice_mar` |
 | `curveID` | `RSYC\|<ecodistrict_id>\|<speciesCode>`, e.g. `RSYC\|962\|Pice_mar` |
 
-The ecodistrict is the stand's (`standID`): the most common over its pixels (ties: the smaller ID).
-The species is the leading species of the pixel's group from the current `cohortData`
+Per pixel, as yieldCurves_FEMIC's classifier does with the BEC zone: the ecodistrict is the
+pixel's own cell's, so a pixel group spanning two ecodistricts gets two curveIDs (ws3 splits stands
+by curveID). The species is the leading species of the pixel's group from the current `cohortData`
 (`rsycLeadingSpecies()`: largest summed B, ties by species code in C-locale order, as
 standInventory_LandR's `leadingSpecies`), so a stand's curve follows succession. Rows without a
 leading species get `NA`. A species planted later, not in `species`, has no published curve; ws3's

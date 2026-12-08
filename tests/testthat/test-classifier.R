@@ -14,35 +14,39 @@ test_that("leading species: largest summed B per pixel group; ties by species co
   expect_error(rsycLeadingSpecies(cd[, -"B"]), "B")
 })
 
-test_that("classifier: curveID RSYC|<ecodistrict>|<species>, stratum <ecodistrict>|<species>", {
+test_that("classifier: curveID RSYC|<ecodistrict>|<species>, stratum <ecodistrict>|<species>, per pixel", {
   r <- toyRaster(c(rep(1L, 8), rep(2L, 8)))  # group 1: north half, group 2: south half
   site <- suppressMessages(rsycSiteLayer(r, toyEcodistricts(), useCache = FALSE))
   cd <- data.table(pixelGroup = c(1L, 2L, 2L), speciesCode = factor(c("Pice_mar", "Pinu_con", "Popu_tre")),
                    age = 40L, B = c(5000L, 3000L, 3000L))
   f <- makeRsycClassifier(site)
   res <- expectMeetsClassifierContract(f, toyInventory(cd, r), cd, r)
-  ## stand 1 (north): 962 on 4 cells (cells 1, 2, 5, 6) + 2 filled cells (4, 8), 1000 on 2: 962
-  ## stand 2 (south): 962 on 4, 981 on 4: a tie, the smaller ID; its species a tie, Pinu_con
-  expect_identical(res$curveID, rep(c("RSYC|962|Pice_mar", "RSYC|962|Pinu_con"), each = 8))
-  expect_identical(res$stratum, rep(c("962|Pice_mar", "962|Pinu_con"), each = 8))
+  ## each pixel its own cell's ecodistrict (cells 4, 8: no polygon, 962); group 2's species a tie, Pinu_con
+  sp <- rep(c("Pice_mar", "Pinu_con"), each = 8)
+  expect_identical(res$curveID, paste0("RSYC|", toyCellIDs, "|", sp))
+  expect_identical(res$stratum, paste0(toyCellIDs, "|", sp))
 })
 
-test_that("classifier: a stand's ecodistrict is the mode of its pixels'; it follows succession", {
+test_that("classifier: a pixel group spanning an ecodistrict edge gets two curveIDs; it follows succession", {
   r <- toyRaster(c(1L, 1L, 2L, 2L, 1L, 1L, 2L, 2L, 3L, 3L, 4L, 4L, 3L, 3L, 4L, 4L))
   site <- suppressMessages(rsycSiteLayer(r, toyEcodistricts(), useCache = FALSE))
   cd <- data.table(pixelGroup = 1:4, speciesCode = factor("Popu_tre"), age = 30L, B = 2000L)
   f <- makeRsycClassifier(site)
   res <- f(toyInventory(cd, r), cd, r)
-  ## group 2: cells 3, 7 (1000) and 4, 8 (no polygon: 962): a tie, 962; group 4: all 981
-  expect_identical(res$curveID[r[] == 2L], rep("RSYC|962|Popu_tre", 4))
-  expect_identical(res$curveID[r[] == 4L], rep("RSYC|981|Popu_tre", 4))
+  ## group 2: cells 3, 7 in 1000, cells 4, 8 in no polygon (962): two curveIDs
+  expect_identical(res$curveID[r[] == 2L],
+                   c("RSYC|1000|Popu_tre", "RSYC|962|Popu_tre", "RSYC|1000|Popu_tre", "RSYC|962|Popu_tre"))
+  ## group 3: all 962; group 4: all 981
+  expect_identical(unique(res$curveID[r[] == 4L]), "RSYC|981|Popu_tre")
   expect_identical(unique(res$curveID[r[] %in% c(1L, 3L)]), "RSYC|962|Popu_tre")
-  ## group 2 without its no-polygon cells (stand 2 = cells 3, 7 only): 1000
-  r2 <- toyRaster(c(1L, 1L, 2L, 1L, 1L, 1L, 2L, 1L, 3L, 3L, 4L, 4L, 3L, 3L, 4L, 4L))
-  expect_identical(unique(f(toyInventory(cd, r2), cd, r2)$curveID[r2[] == 2L]), "RSYC|1000|Popu_tre")
+  ## one group over the whole south half straddles the 962 | 981 edge
+  r2 <- toyRaster(c(1L, 1L, 2L, 2L, 1L, 1L, 2L, 2L, 3L, 3L, 3L, 3L, 3L, 3L, 3L, 3L))
+  cd2 <- data.table(pixelGroup = 1:3, speciesCode = factor("Popu_tre"), age = 30L, B = 2000L)
+  res2 <- f(toyInventory(cd2, r2), cd2, r2)
+  expect_identical(res2$curveID[r2[] == 3L], rep(rep(c("RSYC|962|Popu_tre", "RSYC|981|Popu_tre"), each = 2), 2))
   ## succession: group 4 turns to Pice_mar
-  cd2 <- copy(cd)[pixelGroup == 4L, speciesCode := factor("Pice_mar", levels = c("Popu_tre", "Pice_mar"))]
-  expect_identical(unique(f(toyInventory(cd2, r), cd2, r)$curveID[r[] == 4L]), "RSYC|981|Pice_mar")
+  cd3 <- copy(cd)[pixelGroup == 4L, speciesCode := factor("Pice_mar", levels = c("Popu_tre", "Pice_mar"))]
+  expect_identical(unique(f(toyInventory(cd3, r), cd3, r)$curveID[r[] == 4L]), "RSYC|981|Pice_mar")
 })
 
 test_that("classifier: pixels outside every ecodistrict get the most common one, never NA (Review Focus 2)", {
@@ -65,7 +69,7 @@ test_that("classifier: NA where the inventory has no leading species; stops on m
   inv <- toyInventory(cd, r)
   res <- expectMeetsClassifierContract(f, inv, cd, r)
   expect_true(all(is.na(res$curveID[9:16])) && all(is.na(res$stratum[9:16])))
-  expect_identical(unique(res$curveID[1:8]), "RSYC|962|Pinu_con")
+  expect_identical(res$curveID[1:8], paste0("RSYC|", toyCellIDs[1:8], "|Pinu_con"))
   ## zero rows
   res0 <- f(inv[0L], cd, r)
   expect_identical(nrow(res0), 0L)
@@ -82,7 +86,7 @@ test_that("classifier: its environment holds only what it needs (no module or si
   f <- makeRsycClassifier(site)
   e <- environment(f)
   expect_identical(parent.env(e), globalenv())
-  expect_setequal(ls(e, all.names = TRUE), c("site", "default", "reported", "rsycLeadingSpecies", "rsycMode"))
+  expect_setequal(ls(e, all.names = TRUE), c("site", "default", "reported", "rsycLeadingSpecies"))
   expect_error(makeRsycClassifier(rep(NA_integer_, 4)), "no cell")
   expect_error(makeRsycClassifier("a"), "integer")
 })

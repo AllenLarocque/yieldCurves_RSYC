@@ -27,16 +27,17 @@ rsycLeadingSpecies <- function(cohortData) {
 # standInventory_LandR's applyStandClassifier(), #11). For every inventory row with a
 # leadingSpecies:
 #   stratum = "<ecodistrict_id>|<speciesCode>", curveID = "RSYC|<ecodistrict_id>|<speciesCode>",
-# where the ecodistrict is that of the stand (standID): the most common ecodistrict over its
-# pixels in `site` (rsycSiteLayer(); ties: the smaller ID), and speciesCode is the leading
+# per pixel, as makeFemicClassifier() in yieldCurves_FEMIC does with the BEC zone: the
+# ecodistrict is the pixel's own cell's in `site` (rsycSiteLayer()), so a pixel group spanning
+# two ecodistricts gets two curveIDs (ws3 splits stands by curveID), and speciesCode is the leading
 # species of the pixel's group (rsycLeadingSpecies() of the current cohortData). Rows whose
 # leadingSpecies is NA get NA. A pixel with no ecodistrict in `site` (it had no data at init)
-# takes attr(site, "default") (else the most common ID of `site`), with a message when their
+# takes attr(site, "default") (else the most common ID of `site`; ties: the smaller), with a message when their
 # number changes. Stops when pixelGroupMap has another number of cells than `site`, or when a
 # pixel has a leading species in the inventory but no biomass in cohortData.
 #
 # The function's environment is a new environment whose parent is the global environment,
-# holding only the site vector, its default, a message counter and copies of the two helpers
+# holding only the site vector, its default, a message counter and a copy of the helper
 # it calls (their environments reset to it), so it carries no module or simList environment.
 makeRsycClassifier <- function(site) {
   if (!is.numeric(site))
@@ -50,7 +51,7 @@ makeRsycClassifier <- function(site) {
   env$site <- site
   env$default <- if (is.null(default) || is.na(default[1L])) rsycMode(site) else as.integer(default[1L])
   env$reported <- NA_integer_
-  for (h in c("rsycLeadingSpecies", "rsycMode")) {
+  for (h in "rsycLeadingSpecies") {
     fn <- get(h, mode = "function")
     environment(fn) <- env
     assign(h, fn, envir = env)
@@ -73,10 +74,6 @@ makeRsycClassifier <- function(site) {
         reported <<- sum(fill)
       }
     }
-    # the stand's ecodistrict: the mode over its pixels
-    stand <- data.table::data.table(standID = inv$standID, ed = ed)
-    standEd <- stand[, list(ed = rsycMode(ed)), by = "standID"]
-    ed <- standEd$ed[match(inv$standID, standEd$standID)]
     # the leading species of each pixel's group
     pg <- as.integer(terra::values(pixelGroupMap, mat = FALSE)[px])
     lead <- rsycLeadingSpecies(cohortData)
