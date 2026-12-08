@@ -19,13 +19,13 @@ defineModule(sim, list(
            email = "38874024+AllenLarocque@users.noreply.github.com")
   ),
   childModules = character(0),
-  version = list(yieldCurves_RSYC = "0.1.0"),
+  version = list(yieldCurves_RSYC = "0.2.0"),
   spatialExtent = terra::ext(rep(0, 4)),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
   documentation = list("README.md"),
-  reqdPkgs = list("data.table", "SpaDES.core", "terra", "RSYC (== 0.2.0)",
+  reqdPkgs = list("data.table", "digest", "reproducible", "SpaDES.core", "terra", "RSYC (== 0.2.0)",
                   "ptompalski/CanadaForestAllometry@953d980d94a61789e693d28b183cdd84bfd001d6",
                   "AllenLarocque/integrationSchemas@10e542c34c326820d4dd20d374f117730c82744a (>= 0.5.0)"),
   parameters = bindrows(
@@ -41,9 +41,32 @@ defineModule(sim, list(
     defineParameter("holdAfterAge", "integer", 150L, 0L, NA,
                     paste("Ages beyond holdAfterAge take the value at holdAfterAge (RSYC's",
                           "curves are fitted for ages 1-150, and their decline term would",
-                          "otherwise lower the yield of old stands)."))
+                          "otherwise lower the yield of old stands).")),
+    defineParameter(".useCache", "logical", FALSE, NA, NA,
+                    paste("Should caching of events or .inputObjects be used? FALSE: init",
+                          "returns functions (curveFallbacks, standClassifier), which are not",
+                          "cached; it caches the ecodistrict rasterisation and the curves itself",
+                          "(reproducible::Cache, cachePath)."))
   ),
   inputObjects = bindrows(
+    expectsInput("pixelGroupMap", "SpatRaster",
+                 desc = paste("LandR pixel groups. At init, its geometry gives each cell's RSYC",
+                              "ecodistrict (largest overlap), and its cells with data (non-NA) give",
+                              "the ecodistricts to build curves for; the classifier is called with",
+                              "the current map."),
+                 sourceURL = NA),
+    expectsInput("species", "data.table",
+                 desc = paste("LandR species table (column speciesCode): one curve is built for",
+                              "each of its species in each ecodistrict of the study area. Each",
+                              "must be in data/speciesCrosswalk.csv."),
+                 sourceURL = NA),
+    expectsInput("rsycEcodistricts", "SpatVector",
+                 desc = paste("RSYC's ecodistrict polygons (column ecodistrict_id), the layer",
+                              "\"ecodistricts\" of RSYC_ecostrat.gpkg (release ecostrat-v2,",
+                              "EPSG:3978). When not supplied, .inputObjects reads it with",
+                              "prepInputs() from sourceURL into inputPath(sim), checking the",
+                              "pinned SHA-256 (rsycPrepEcodistricts())."),
+                 sourceURL = "https://github.com/ptompalski/RSYC/releases/download/ecostrat-v2/RSYC_ecostrat.gpkg")
   ),
   outputObjects = bindrows(
     createsOutput("yieldCurves", "data.table",
@@ -67,8 +90,9 @@ defineModule(sim, list(
     createsOutput("standClassifier", "function",
                   desc = paste("standClassifier(standInventory, cohortData, pixelGroupMap) for",
                                "standInventory_LandR: fills stratum <ecodistrict_id>|<speciesCode>",
-                               "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each stand's",
-                               "RSYC ecodistrict and leading species."))
+                               "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each pixel's own",
+                               "RSYC ecodistrict and the inventory's leadingSpecies",
+                               "(makeRsycClassifier())."))
   )
 ))
 
@@ -76,9 +100,52 @@ doEvent.yieldCurves_RSYC <- function(sim, eventTime, eventType) {
   switch(
     eventType,
     init = {
-      ## the curves, fallbacks, provenance and classifier are wired here in the next version
+      sim <- InitRSYC(sim)
     },
     warning(noEventWarning(sim))
   )
   return(invisible(sim))
+}
+
+InitRSYC <- function(sim) {
+  ## init runs at priority 1 (.first()), before standInventory_LandR's first build
+  ## (inventoryPriority, default 2), and the module order puts this module first because
+  ## standInventory_LandR expects the standClassifier created here.
+  if (is.null(sim$pixelGroupMap))
+    stop("yieldCurves_RSYC: pixelGroupMap is needed at init to find the study area's RSYC ecodistricts")
+  if (is.null(sim$species) || is.null(sim$species$speciesCode))
+    stop("yieldCurves_RSYC: species (LandR species table with speciesCode) is needed at init ",
+         "to build the curves")
+  if (is.null(sim$rsycEcodistricts))
+    stop("yieldCurves_RSYC: rsycEcodistricts is needed at init")
+  ## this module's folder: the module path may hold several folders (moduleDir(), R/moduleDir.R)
+  crosswalk <- readRsycCrosswalk(file.path(moduleDir(modulePath(sim), currentModule(sim)), "data",
+                                           "speciesCrosswalk.csv"))
+  modVersion <- paste("yieldCurves_RSYC",
+                      as.character(moduleMetadata(sim, currentModule(sim))$version))
+  site <- rsycSiteLayer(sim$pixelGroupMap, sim$rsycEcodistricts, cachePath = cachePath(sim),
+                        cacheExtra = modVersion)
+  ids <- rsycSiteIDs(site, sim$pixelGroupMap)
+  spp <- sort(unique(as.character(sim$species$speciesCode)), method = "radix")
+  res <- reproducible::Cache(
+    rsycYieldCurves, ecodistrictIDs = ids, speciesCode = spp, crosswalk = crosswalk,
+    jurisdiction = P(sim)$jurisdiction, maxCurveAge = P(sim)$maxCurveAge,
+    holdAfterAge = P(sim)$holdAfterAge, cachePath = cachePath(sim),
+    .functionName = "rsycYieldCurves",
+    .cacheExtra = c(paste("RSYC", utils::packageVersion("RSYC")),
+                    paste("CanadaForestAllometry", utils::packageVersion("CanadaForestAllometry")),
+                    modVersion))
+  sim$yieldCurves <- res$yieldCurves
+  sim$rsycCurveProvenance <- res$provenance
+  dir.create(outputPath(sim), recursive = TRUE, showWarnings = FALSE)
+  data.table::fwrite(res$provenance, file.path(outputPath(sim), "rsycCurveProvenance.csv"))
+  sim$curveFallbacks <- makeCurveFallbacksRSYC(crosswalk)
+  sim$standClassifier <- makeRsycClassifier(site)
+  invisible(sim)
+}
+
+.inputObjects <- function(sim) {
+  if (!suppliedElsewhere("rsycEcodistricts", sim))
+    sim$rsycEcodistricts <- rsycPrepEcodistricts(destinationPath = inputPath(sim))
+  invisible(sim)
 }
