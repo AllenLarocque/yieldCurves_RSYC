@@ -17,7 +17,7 @@ test_that("metadata: inputs, .useCache FALSE, version", {
   expect_setequal(md$inputObjects$objectName, c("pixelGroupMap", "species", "rsycEcodistricts"))
   p <- md$parameters
   expect_identical(p$default[p$paramName == ".useCache"][[1]], FALSE)
-  expect_identical(md$version, numeric_version("0.2.0"))
+  expect_identical(md$version, numeric_version("0.2.1"))
   expect_identical(md$inputObjects$sourceURL[md$inputObjects$objectName == "rsycEcodistricts"],
                    rsycEcostratUrl())
 })
@@ -48,7 +48,8 @@ test_that("init publishes yieldCurves, curveFallbacks, standClassifier and rsycC
   expect_identical(nrow(yc), 9L * 301L)
   ## provenance, also written to outputs
   prov <- sim$rsycCurveProvenance
-  expect_identical(names(prov), c("curveID", "response", "model_id", "strata_level", "step"))
+  expect_identical(names(prov), c("curveID", "response", "model_id", "strata_level", "step",
+                                  "conversionGenus"))
   expect_setequal(unique(prov$curveID), ids)
   f <- file.path(SpaDES.core::outputPath(sim), "rsycCurveProvenance.csv")
   expect_true(file.exists(f))

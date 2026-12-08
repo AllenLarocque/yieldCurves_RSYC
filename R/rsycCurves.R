@@ -195,13 +195,18 @@ rsycSource <- function(modelVersion) {
 #     age: curveID "RSYC|<ecodistrict_id>|<speciesCode>"; biomass = RSYC agb (Mg/ha);
 #     volumeTotal = RSYC volume (m3/ha); volume = merchantable volume from volumeTotal by
 #     Boudewyn Table 14 (rsycMerchVolume(): the volume model's genus, the ecodistrict's ecozone,
-#     `jurisdiction`; 0 below volmin); source "RSYC <version> / <model_version>"; native
-#     "volumeTotal"; conversion rsycConversion(); utilisation "CanFI/<jurisdiction>" and
+#     `jurisdiction`; 0 below volmin; where Table 14 has no row for that genus, the generic
+#     genus of the species' group, GENC or GENH, with a message); source
+#     "RSYC <version> / <model_version>"; native "volumeTotal"; conversion rsycConversion(),
+#     followed by "; <GENC|GENH> for <jurisdiction>/<ecozone>/<genus> (no Table 14 row)" for
+#     the curves converted with the generic genus; utilisation "CanFI/<jurisdiction>" and
 #     volumeBasis "unknown", as biomass_yieldTablesWS3 records its Boudewyn curves;
-#   provenance: data.table(curveID, response, model_id, strata_level, step), one row per curve
-#     and response, in the same order).
+#   provenance: data.table(curveID, response, model_id, strata_level, step, conversionGenus),
+#     one row per curve and response, in the same order; conversionGenus is the Table 14 genus
+#     the volume was converted with (NA on the agb rows)).
 # Stops (rsycSpeciesFor(), rsycSelectModels(), rsycMerchVolume()) naming species not in the
-# crosswalk, ecodistricts unknown to RSYC, and Table 14 keys missing for the jurisdiction.
+# crosswalk, ecodistricts unknown to RSYC, and Table 14 keys missing for the jurisdiction
+# together with their group's generic genus.
 rsycYieldCurves <- function(ecodistrictIDs, speciesCode, crosswalk, jurisdiction, maxCurveAge,
                             holdAfterAge, models = RSYC::RSYC_models) {
   if (!length(ecodistrictIDs) || anyNA(ecodistrictIDs))
@@ -221,14 +226,30 @@ rsycYieldCurves <- function(ecodistrictIDs, speciesCode, crosswalk, jurisdiction
   sel[, curveID := paste("RSYC", ecodistrict_id, speciesCode, sep = "|")]
   ages <- seq.int(0L, as.integer(maxCurveAge))
 
+  # Table 14 gap: the generic genus of the species' group (GENC/GENH), same jurisdiction x ecozone
+  sel[, fallbackGenus := unname(rsycGroupGenus()[sp$group[match(speciesCode, sp$speciesCode)]])]
   vol <- sel[response == "volume", list(age = ages,
                                         volumeTotal = rsycPredict(b1, b2, b3, b4, ages, holdAfterAge),
-                                        genus = genus, ecozone_id = ecozone_id),
+                                        genus = genus, fallbackGenus = fallbackGenus,
+                                        ecozone_id = ecozone_id),
              by = c("ecodistrict_id", "speciesCode", "curveID")]
   agb <- sel[response == "agb", list(age = ages, biomass = rsycPredict(b1, b2, b3, b4, ages, holdAfterAge)),
              by = "curveID"]
   yc <- agb[vol, on = c("curveID", "age")]
-  yc[, volume := rsycMerchVolume(volumeTotal, genus, jurisdiction, ecozone_id)]
+  mv <- rsycMerchVolume(yc$volumeTotal, yc$genus, jurisdiction, yc$ecozone_id, yc$fallbackGenus)
+  yc[, volume := as.vector(mv)]
+  yc[, conversionGenus := attr(mv, "conversionGenus")]
+  conv <- rsycConversion()
+  yc[, conversion := conv]
+  yc[conversionGenus != genus, conversion := paste0(
+    conv, "; ", conversionGenus, " for ", jurisdiction, "/", ecozone_id, "/", genus, " (no Table 14 row)")]
+  subst <- unique(yc[conversionGenus != genus, list(curveID, key = paste0(jurisdiction, "/", ecozone_id, "/", genus),
+                                                   conversionGenus)])
+  if (nrow(subst))
+    message("yieldCurves_RSYC: Boudewyn (2007) Table 14 has no row for ",
+            paste(subst[, list(txt = paste0(key[1L], " (converted with ", conversionGenus[1L], ": ",
+                                            paste(curveID, collapse = ", "), ")")),
+                        by = c("key", "conversionGenus")]$txt, collapse = "; "))
   data.table::setorderv(yc, c("ecodistrict_id", "speciesCode", "age"))
 
   out <- data.table::data.table(
@@ -239,11 +260,13 @@ rsycYieldCurves <- function(ecodistrictIDs, speciesCode, crosswalk, jurisdiction
     source = rsycSource(sel$model_version),
     volumeTotal = yc$volumeTotal,
     native = "volumeTotal",
-    conversion = rsycConversion(),
+    conversion = yc$conversion,
     utilisation = paste0("CanFI/", jurisdiction),
     volumeBasis = "unknown"
   )
   integrationSchemas::validateYieldCurves(out)
-  prov <- sel[, list(curveID, response, model_id, strata_level, step)]
+  cg <- unique(yc[, list(curveID, response = "volume", conversionGenus)])
+  prov <- cg[sel[, list(curveID, response, model_id, strata_level, step)], on = c("curveID", "response")]
+  prov <- prov[, list(curveID, response, model_id, strata_level, step, conversionGenus)]
   list(yieldCurves = out, provenance = prov)
 }
