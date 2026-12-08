@@ -10,9 +10,57 @@ release `v20260923`) and converts total volume to merchantable volume with Boude
 Appendix 6 Table 14 through
 [CanadaForestAllometry](https://github.com/ptompalski/CanadaForestAllometry).
 
-**Status (0.1.0):** the curve, conversion, provenance and fallback functions (`R/`) and the
-module's parameters and outputs. The `init` event that publishes them, the RSYC ecodistrict
-boundaries and the stand classifier come in the next version.
+**Status (0.2.0):** the `init` event publishes the curves, their provenance, the fallback rule and
+a stand classifier for standInventory_LandR, from the study area's RSYC ecodistricts (RSYC's own
+boundary file, through `prepInputs()`) and the LandR species.
+
+## What init does
+
+Init runs at priority 1, before standInventory_LandR's first build; put this module before
+standInventory_LandR in the module list.
+
+1. `rsycSiteLayer()`: each cell of `pixelGroupMap` gets its RSYC ecodistrict (below).
+2. `rsycYieldCurves()` for every ecodistrict of the cells with data × every species of
+   `species$speciesCode` → `yieldCurves` and `rsycCurveProvenance` (also written to
+   `outputPath(sim)/rsycCurveProvenance.csv`). Cached (`reproducible::Cache`, `cachePath(sim)`).
+3. `curveFallbacks` = `makeCurveFallbacksRSYC(crosswalk)`; `standClassifier` =
+   `makeRsycClassifier(site)`.
+
+`.useCache` is `FALSE` by default: init returns functions, which are not cached; the
+rasterisation and the curves are cached inside it.
+
+### Ecodistricts (`rsycPrepEcodistricts()`, `rsycSiteLayer()`)
+
+The boundaries are the layer `ecodistricts` of RSYC's `RSYC_ecostrat.gpkg` (release `ecostrat-v2`,
+<https://github.com/ptompalski/RSYC/releases/download/ecostrat-v2/RSYC_ecostrat.gpkg>, EPSG:3978,
+672 ecodistricts in the 12 forested ecozones, ID column `ecodistrict_id`; layers `ecozones`,
+`ecoprovinces`, `ecoregions` and `ecodistricts`). When `rsycEcodistricts` is not supplied,
+`.inputObjects` reads it with `prepInputs()` into `inputPath(sim)` and checks the file's SHA-256
+against the pinned `e425818f3c1db682f21a6eec6bebf4397761db46b08b13b8c4d3c780dc0d87a4`.
+
+Each cell takes the ecodistrict covering most of it (5 × 5 sub-cells per cell, the largest-overlap
+rasterisation of yieldCurves_FEMIC's `femicRasteriseSite()`, copied). Cells with data (non-NA pixel
+group) that lie in no ecodistrict (an ecozone RSYC does not cover, edge cells) take the study area's
+most common ecodistrict (ties: the smaller ID), with a message giving their number, so no stand with
+a leading species is left without a curve. The rasterisation is cached on the raster's geometry and
+the polygons.
+
+### Stand classifier (`makeRsycClassifier()`)
+
+`standClassifier(standInventory, cohortData, pixelGroupMap)`, as standInventory_LandR expects
+(same rows and columns, `stratum` and `curveID` filled):
+
+| Column | Value |
+|---|---|
+| `stratum` | `<ecodistrict_id>\|<speciesCode>`, e.g. `962\|Pice_mar` |
+| `curveID` | `RSYC\|<ecodistrict_id>\|<speciesCode>`, e.g. `RSYC\|962\|Pice_mar` |
+
+The ecodistrict is the stand's (`standID`): the most common over its pixels (ties: the smaller ID).
+The species is the leading species of the pixel's group from the current `cohortData`
+(`rsycLeadingSpecies()`: largest summed B, ties by species code in C-locale order, as
+standInventory_LandR's `leadingSpecies`), so a stand's curve follows succession. Rows without a
+leading species get `NA`. A species planted later, not in `species`, has no published curve; ws3's
+`resolveCurves()` then uses `curveFallbacks`.
 
 ## The yield curves
 
@@ -58,7 +106,7 @@ carry their parents' IDs. Where RSYC splits an ecozone in two (e.g. `Boreal Shie
 An ecodistrict that RSYC has no national ecodistrict curve for stops, naming it.
 
 `rsycYieldCurves()` also returns the `provenance` table (`curveID`, `response`, `model_id`,
-`strata_level`, `step`), one row per curve and response; the module will publish it as
+`strata_level`, `step`), one row per curve and response; the module publishes it as
 `rsycCurveProvenance`.
 
 ### Merchantable volume (`rsycMerchVolume()`)
@@ -99,6 +147,7 @@ is in the same group, alphabetically (reason `"group"`); then `resolveCurves()`'
 | `jurisdiction` | `"BC"` | jurisdiction whose Table 14 rows convert total to merchantable volume |
 | `maxCurveAge` | `300L` | oldest curve age |
 | `holdAfterAge` | `150L` | values beyond this age are held at their value at this age |
+| `.useCache` | `FALSE` | event caching (not used: init caches the rasterisation and curves itself) |
 
 ## Outputs
 
@@ -107,7 +156,15 @@ is in the same group, alphabetically (reason `"group"`); then `resolveCurves()`'
 | `yieldCurves` | `data.table` | the curves (above) |
 | `rsycCurveProvenance` | `data.table` | the RSYC model, level and step behind each curve and response |
 | `curveFallbacks` | `function` | `function(curveID, available)` (`makeCurveFallbacksRSYC()`) |
-| `standClassifier` | `function` | stand classifier for standInventory_LandR (next version) |
+| `standClassifier` | `function` | stand classifier for standInventory_LandR (`makeRsycClassifier()`) |
+
+## Inputs
+
+| Object | Class | Content |
+|---|---|---|
+| `pixelGroupMap` | `SpatRaster` | LandR pixel groups: the geometry for the ecodistricts; cells with data give the study area |
+| `species` | `data.table` | LandR species table; one curve per `speciesCode` per ecodistrict |
+| `rsycEcodistricts` | `SpatVector` | RSYC ecodistrict polygons (`ecodistrict_id`); default from `prepInputs()` (above) |
 
 ## Attribution and licences
 
@@ -124,8 +181,10 @@ This module is licensed under the GNU General Public Licence, version 3 (`LICENS
 
 ## Tests
 
-Offline, from RSYC's own table (nothing is downloaded; no test reads or writes the shared input
-folder, see `tests/testthat/helper-isolation.R`):
+Offline, from RSYC's own table and a fixture GeoPackage of three toy ecodistricts
+(`tests/testthat/fixtures/ecostrat_toy.gpkg`, built by `fixtures/make-ecostrat.R`, with the real
+file's layer name, ID column and CRS). Nothing is downloaded; no test reads or writes the shared
+input folder (see `tests/testthat/helper-isolation.R`):
 
 ```sh
 R_LIBS_USER= Rscript --vanilla \
@@ -134,6 +193,6 @@ R_LIBS_USER= Rscript --vanilla \
 ```
 
 The libraries must hold RSYC 0.2.0, CanadaForestAllometry (commit 953d980), integrationSchemas,
-LandR, data.table, SpaDES.core, withr and testthat (in this container the first library holds the
+LandR, data.table, SpaDES.core, reproducible, terra, sf, digest, withr and testthat (in this container the first library holds the
 first three, the second the rest except testthat, which is read from the third). The module is not a
 package, so `testthat::test_local()` does not apply.
