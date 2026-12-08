@@ -1,1 +1,127 @@
 # yieldCurves_RSYC
+
+A [SpaDES](https://spades.predictiveecology.org) module that provides yield curves from
+[RSYC](https://ptompalski.github.io/RSYC/), the national remote-sensing yield curves for Canada
+(Tompalski et al.), as the shared `yieldCurves` table of
+[integrationSchemas](https://github.com/AllenLarocque/integrationSchemas) (`yieldCurvesColumns()`),
+so a harvest planner (ws3) can plan with them while LandR grows the forest. It reads RSYC's
+national curves from the installed package's own table (`RSYC::RSYC_models`, RSYC 0.2.0, model
+release `v20260923`) and converts total volume to merchantable volume with Boudewyn et al. (2007)
+Appendix 6 Table 14 through
+[CanadaForestAllometry](https://github.com/ptompalski/CanadaForestAllometry).
+
+**Status (0.1.0):** the curve, conversion, provenance and fallback functions (`R/`) and the
+module's parameters and outputs. The `init` event that publishes them, the RSYC ecodistrict
+boundaries and the stand classifier come in the next version.
+
+## The yield curves
+
+`rsycYieldCurves(ecodistrictIDs, speciesCode, crosswalk, jurisdiction, maxCurveAge, holdAfterAge)`
+builds one curve for every (RSYC ecodistrict) x (LandR species), one row per curve and age
+`0..maxCurveAge`, ordered by ecodistrict, species and age, validated with
+`integrationSchemas::validateYieldCurves()`.
+
+| Column | Value |
+|---|---|
+| `curveID` | `RSYC\|<ecodistrict_id>\|<speciesCode>`, e.g. `RSYC\|962\|Pice_mar` |
+| `age` | `0..maxCurveAge` (default 300) |
+| `biomass` | RSYC `agb` curve, aboveground biomass (Mg/ha) |
+| `volumeTotal` | RSYC `volume` curve, total stem volume (m³/ha) |
+| `volume` | merchantable volume (m³/ha) from `volumeTotal`, Boudewyn Table 14; 0 below the table's `volmin` |
+| `source` | `RSYC <package version> / <model_version>`, today `RSYC 0.2.0 / v20260923` |
+| `native` | `volumeTotal` |
+| `conversion` | `Boudewyn2007 App6 T14 / CanadaForestAllometry@953d980` |
+| `utilisation` | `CanFI/<jurisdiction>`, e.g. `CanFI/BC`, as biomass_yieldTablesWS3 records its Boudewyn curves |
+| `volumeBasis` | `unknown` (Boudewyn's gross/net basis is not settled) |
+
+Each curve is RSYC's `b1 * exp(-b4 * age) * (1 - exp(-b2 * age))^b3` (`rsycPredict()`, equal to
+`RSYC::predict_rsyc()`). RSYC fits ages 1-150; at ages beyond `holdAfterAge` (default 150) every
+value is held at its `holdAfterAge` value.
+
+### Which RSYC curve (`rsycSelectModels()`)
+
+National curves only (`scale == "national"`, as `RSYC::predict_rsyc()`); RSYC's 150 km tiles are
+not used. For each ecodistrict, species and response (`agb` and `volume` separately), the first
+curve found in this order:
+
+1. step `species`: the species' RSYC code at the ecodistrict, then its ecoregion, ecoprovince,
+   ecozone;
+2. step `group`: its group curve (`coniferous` for LandR Type Conifer, `broadleaf` for Deciduous) at
+   the same four levels;
+3. step `generic`: RSYC's `generic` curve at the same four levels.
+
+An ecodistrict's ecoregion, ecoprovince and ecozone come from RSYC's own ecodistrict rows, which
+carry their parents' IDs. Where RSYC splits an ecozone in two (e.g. `Boreal Shield East` and
+`Boreal Shield West`, both ecozone 6), the ecozone curve is the one of the ecodistrict's own part.
+An ecodistrict that RSYC has no national ecodistrict curve for stops, naming it.
+
+`rsycYieldCurves()` also returns the `provenance` table (`curveID`, `response`, `model_id`,
+`strata_level`, `step`), one row per curve and response; the module will publish it as
+`rsycCurveProvenance`.
+
+### Merchantable volume (`rsycMerchVolume()`)
+
+`CanadaForestAllometry::vol_total_to_merchantable()` with Table 14's row for the jurisdiction
+(parameter `jurisdiction`), the ecodistrict's numeric ecozone and a genus: the requested species'
+genus for `species` and `generic` curves, `GENC` (conifer) or `GENH` (broadleaf) for `group` curves.
+Table 14 reads only the genus, so the genus is passed as `<GENUS>.SPP` (e.g. `PICE.SPP`,
+`GENC.SPP`), the genus form that the package's species-code standardisation accepts. Below Table 14's
+`volmin` the function would extrapolate (with a warning); here merchantable volume is 0 there
+instead, so `volume` never exceeds `volumeTotal`. A (jurisdiction, ecozone, genus) that Table 14 has
+no row for stops, naming every such key (e.g. `BC/1/PICE`).
+
+### Species crosswalk
+
+`data/speciesCrosswalk.csv`: `speciesCode` (LandR), `rsycSpecies` (RSYC species code, blank if RSYC
+has none), `group` (`coniferous`, `broadleaf`, or blank). Built once from
+`LandR::sppEquivalencies_CA` by `data-raw/speciesCrosswalk.R`: the NFI code becomes
+`GENUS.SPECIES` (upper case, first two parts), kept where it is one of RSYC's species codes; LandR
+`Type` gives the group. The hybrid `Pice_eng_gla` is mapped by hand to `PICE.GLA`; `Pice_eng` is
+`PICE.ENG`. A species without an RSYC code goes to its group curve. A species not in the crosswalk,
+or with neither an RSYC code nor a group (e.g. `Malu_syl`), stops, naming it.
+
+### Fallbacks (`curveFallbacksRSYC()`, `makeCurveFallbacksRSYC()`)
+
+Every requested species already has a curve in every ecodistrict (down to RSYC's generic curve,
+converted for that species), so a curve ID is missing only for a species that was not requested
+(e.g. planted later) or an ecodistrict outside the study area. Its candidates, for
+`integrationSchemas::resolveCurves(fallbacks = )`: the curves of the same ecodistrict whose species
+is in the same group, alphabetically (reason `"group"`); then `resolveCurves()`'s generic rule.
+`makeCurveFallbacksRSYC(crosswalk)` gives the `function(curveID, available)` to publish.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `jurisdiction` | `"BC"` | jurisdiction whose Table 14 rows convert total to merchantable volume |
+| `maxCurveAge` | `300L` | oldest curve age |
+| `holdAfterAge` | `150L` | values beyond this age are held at their value at this age |
+
+## Outputs
+
+| Object | Class | Content |
+|---|---|---|
+| `yieldCurves` | `data.table` | the curves (above) |
+| `rsycCurveProvenance` | `data.table` | the RSYC model, level and step behind each curve and response |
+| `curveFallbacks` | `function` | `function(curveID, available)` (`makeCurveFallbacksRSYC()`) |
+| `standClassifier` | `function` | stand classifier for standInventory_LandR (next version) |
+
+## Attribution and licences
+
+The yield curves are RSYC's, by Piotr Tompalski and colleagues at Natural Resources Canada, Canadian
+Forest Service (R package RSYC, GPL (>= 3); © His Majesty the King in Right of Canada, as represented
+by the Minister of Natural Resources Canada). Please cite RSYC and Tompalski et al. (2025, 2024) when
+using them (`citation.bib`). The total-to-merchantable conversion is Boudewyn et al. (2007),
+Appendix 6 Table 14, as implemented in CanadaForestAllometry (Tompalski et al., LGPL (>= 3)).
+RSYC's ecological strata (ecozones, ecoprovinces, ecoregions, ecodistricts) are those of the National
+Ecological Framework for Canada. Contains information licensed under the Open Government Licence –
+Canada (<https://open.canada.ca/en/open-government-licence-canada>).
+
+This module is licensed under the GNU General Public Licence, version 3 (`LICENSE`).
+
+## Tests
+
+Offline, from RSYC's own table (nothing is downloaded; no test reads or writes the shared input
+folder, see `tests/testthat/helper-isolation.R`):
+
+`Rscript -e 'testthat::test_dir("tests/testthat")'`

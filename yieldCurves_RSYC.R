@@ -1,0 +1,84 @@
+defineModule(sim, list(
+  name = "yieldCurves_RSYC",
+  description = paste(
+    "Yield-curve provider from RSYC, the national remote-sensing yield curves for Canada",
+    "(Tompalski et al.; CRAN package RSYC, national curves only): one curve for every",
+    "(RSYC ecodistrict in the study area) x (LandR species), each from the finest RSYC curve",
+    "available (the species at ecodistrict, ecoregion, ecoprovince, ecozone; then its group",
+    "curve, coniferous or broadleaf; then the generic curve), held flat after holdAfterAge,",
+    "in the shared yieldCurves table of integrationSchemas (curveID",
+    "RSYC|<ecodistrict_id>|<speciesCode>; biomass = RSYC aboveground biomass, volumeTotal =",
+    "RSYC total volume, volume = merchantable volume by Boudewyn et al. (2007) Appendix 6",
+    "Table 14 through CanadaForestAllometry). Also publishes the RSYC model behind each curve",
+    "(rsycCurveProvenance), a fallback rule for missing curves (curveFallbacks) and a stand",
+    "classifier for standInventory_LandR (standClassifier)."
+  ),
+  keywords = c("yield curves", "RSYC", "remote sensing", "harvest planning", "Canada"),
+  authors = c(
+    person(c("Allen"), "Larocque", role = c("aut", "cre"),
+           email = "38874024+AllenLarocque@users.noreply.github.com")
+  ),
+  childModules = character(0),
+  version = list(yieldCurves_RSYC = "0.1.0"),
+  spatialExtent = terra::ext(rep(0, 4)),
+  timeframe = as.POSIXlt(c(NA, NA)),
+  timeunit = "year",
+  citation = list("citation.bib"),
+  documentation = list("README.md"),
+  reqdPkgs = list("data.table", "RSYC (== 0.2.0)",
+                  "ptompalski/CanadaForestAllometry@953d980d94a61789e693d28b183cdd84bfd001d6",
+                  "AllenLarocque/integrationSchemas@10e542c34c326820d4dd20d374f117730c82744a (>= 0.5.0)"),
+  parameters = bindrows(
+    defineParameter("jurisdiction", "character", "BC", NA, NA,
+                    paste("Jurisdiction (province or territory code) whose rows of Boudewyn et",
+                          "al. (2007) Appendix 6 Table 14 convert RSYC total volume to",
+                          "merchantable volume, as boudewynJurisdiction in",
+                          "biomass_yieldTablesWS3. Init stops naming any (jurisdiction,",
+                          "ecozone, genus) the table has no row for.")),
+    defineParameter("maxCurveAge", "integer", 300L, 0L, NA,
+                    paste("Oldest age of the curves: each curve has one row per age",
+                          "0..maxCurveAge (as maxSimAge in biomass_yieldTablesWS3).")),
+    defineParameter("holdAfterAge", "integer", 150L, 0L, NA,
+                    paste("Ages beyond holdAfterAge take the value at holdAfterAge (RSYC's",
+                          "curves are fitted for ages 1-150, and their decline term would",
+                          "otherwise lower the yield of old stands)."))
+  ),
+  inputObjects = bindrows(
+  ),
+  outputObjects = bindrows(
+    createsOutput("yieldCurves", "data.table",
+                  desc = paste("RSYC yield curves (integrationSchemas::yieldCurvesColumns()), one",
+                               "row per curve and age 0..maxCurveAge, curveID",
+                               "RSYC|<ecodistrict_id>|<speciesCode>: biomass = RSYC aboveground",
+                               "biomass (Mg/ha), volumeTotal = RSYC total volume (m3/ha), volume =",
+                               "merchantable volume (m3/ha; Boudewyn Table 14, 0 below its volmin),",
+                               "native \"volumeTotal\" (rsycYieldCurves()).")),
+    createsOutput("rsycCurveProvenance", "data.table",
+                  desc = paste("The RSYC model behind each curve: curveID, response (\"agb\",",
+                               "\"volume\"), model_id, strata_level used and step (\"species\",",
+                               "\"group\", \"generic\").")),
+    createsOutput("curveFallbacks", "function",
+                  desc = paste("function(curveID, available) (makeCurveFallbacksRSYC()): candidate",
+                               "curves for a missing curveID, best first: the curves of the same",
+                               "ecodistrict whose species is in the same group (coniferous or",
+                               "broadleaf), alphabetically; for",
+                               "integrationSchemas::resolveCurves(fallbacks = ), whose generic",
+                               "rule follows.")),
+    createsOutput("standClassifier", "function",
+                  desc = paste("standClassifier(standInventory, cohortData, pixelGroupMap) for",
+                               "standInventory_LandR: fills stratum <ecodistrict_id>|<speciesCode>",
+                               "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each stand's",
+                               "RSYC ecodistrict and leading species."))
+  )
+))
+
+doEvent.yieldCurves_RSYC <- function(sim, eventTime, eventType) {
+  switch(
+    eventType,
+    init = {
+      ## the curves, fallbacks, provenance and classifier are wired here in the next version
+    },
+    warning(noEventWarning(sim))
+  )
+  return(invisible(sim))
+}
