@@ -19,7 +19,7 @@ defineModule(sim, list(
            email = "38874024+AllenLarocque@users.noreply.github.com")
   ),
   childModules = character(0),
-  version = list(yieldCurves_RSYC = "0.2.0"),
+  version = list(yieldCurves_RSYC = "0.2.1"),
   spatialExtent = terra::ext(rep(0, 4)),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
@@ -33,8 +33,11 @@ defineModule(sim, list(
                     paste("Jurisdiction (province or territory code) whose rows of Boudewyn et",
                           "al. (2007) Appendix 6 Table 14 convert RSYC total volume to",
                           "merchantable volume, as boudewynJurisdiction in",
-                          "biomass_yieldTablesWS3. Init stops naming any (jurisdiction,",
-                          "ecozone, genus) the table has no row for.")),
+                          "biomass_yieldTablesWS3. Where the table has no row for a",
+                          "(jurisdiction, ecozone, genus), the generic genus of the species'",
+                          "group (GENC, GENH) converts instead, recorded in the provenance and",
+                          "`conversion`; init stops naming the combinations whose generic row",
+                          "is missing too.")),
     defineParameter("maxCurveAge", "integer", 300L, 0L, NA,
                     paste("Oldest age of the curves: each curve has one row per age",
                           "0..maxCurveAge (as maxSimAge in biomass_yieldTablesWS3).")),
@@ -78,8 +81,10 @@ defineModule(sim, list(
                                "native \"volumeTotal\" (rsycYieldCurves()).")),
     createsOutput("rsycCurveProvenance", "data.table",
                   desc = paste("The RSYC model behind each curve: curveID, response (\"agb\",",
-                               "\"volume\"), model_id, strata_level used and step (\"species\",",
-                               "\"group\", \"generic\").")),
+                               "\"volume\"), model_id, strata_level used, step (\"species\",",
+                               "\"group\", \"generic\") and conversionGenus (the Boudewyn Table 14",
+                               "genus the volume was converted with: GENC/GENH where the table",
+                               "has no row for the curve's genus; NA on agb rows).")),
     createsOutput("curveFallbacks", "function",
                   desc = paste("function(curveID, available) (makeCurveFallbacksRSYC()): candidate",
                                "curves for a missing curveID, best first: the curves of the same",
@@ -132,13 +137,11 @@ InitRSYC <- function(sim) {
     jurisdiction = P(sim)$jurisdiction, maxCurveAge = P(sim)$maxCurveAge,
     holdAfterAge = P(sim)$holdAfterAge, cachePath = cachePath(sim),
     .functionName = "rsycYieldCurves",
-    .cacheExtra = c(paste("RSYC", utils::packageVersion("RSYC")),
-                    paste("CanadaForestAllometry", utils::packageVersion("CanadaForestAllometry")),
-                    modVersion))
+    .cacheExtra = rsycCurveCacheKey(modVersion))  # CanadaForestAllometry by commit, as `conversion`
   sim$yieldCurves <- res$yieldCurves
   sim$rsycCurveProvenance <- res$provenance
   dir.create(outputPath(sim), recursive = TRUE, showWarnings = FALSE)
-  data.table::fwrite(res$provenance, file.path(outputPath(sim), "rsycCurveProvenance.csv"))
+  data.table::fwrite(res$provenance, file.path(outputPath(sim), "rsycCurveProvenance.csv"), na = "NA")
   sim$curveFallbacks <- makeCurveFallbacksRSYC(crosswalk)
   sim$standClassifier <- makeRsycClassifier(site)
   invisible(sim)

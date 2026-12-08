@@ -78,9 +78,16 @@ rsycCheckEcodistricts <- function(v) {
 # polygons are rasterised (by sub-cell centre) on a grid `fact` times finer in each direction
 # (default 5: 25 sub-cells per cell, terra::disagg), and each cell takes the polygon covering
 # most of its sub-cells (terra::aggregate, fun = "modal", on the polygon's row number; sub-cells
-# in no polygon are left out, so a cell partly covered takes the polygon covering it; ties go to
-# the polygon listed first, here the smaller ecodistrict_id). Only the polygons intersecting the
-# raster's extent are kept, then projected to the raster's CRS.
+# in no polygon are left out, so a cell partly covered takes the polygon covering it). Overlap
+# is counted in sub-cells, each sub-cell going to the polygon holding its centre, so:
+# - equal sub-cell counts go to the smaller ecodistrict_id (the rows are ordered by ID, and
+#   terra's modal aggregation returns the lowest of tied values; pinned by a test);
+# - a sub-cell whose centre lies exactly on the edge between two polygons goes to one of them as
+#   terra::rasterize() decides, not by ID. An equal-area split through sub-cell centres is
+#   therefore not a tie: with fact = 5, a cell split down its middle gives 15 sub-cells to one
+#   side and 10 to the other (final review, Codex). Real boundaries rarely pass exactly through
+#   sub-cell centres.
+# Only the polygons intersecting the raster's extent are kept, then projected to the raster's CRS.
 rsycRasteriseEcodistricts <- function(v, rasterToMatch, fact = 5L) {
   v <- rsycCheckEcodistricts(v)
   tmpl <- terra::rast(rasterToMatch)  # geometry only
@@ -108,8 +115,11 @@ rsycRasteriseEcodistricts <- function(v, rasterToMatch, fact = 5L) {
 }
 
 # Ecodistrict IDs of a raster geometry, given as plain values so that the cache key is the
-# geometry (CRS, extent, dimensions) and the polygons, not the pixel-group values.
-rsycEcodistrictsFromGeometry <- function(crs, extent, nrows, ncols, ecodistricts, fact) {
+# geometry (CRS, extent, dimensions) and the polygons, not the pixel-group values. The polygons'
+# CRS is passed on its own (ecodistrictsCrs, WKT), only for the cache key: the digest of a
+# SpatVector covers its coordinates and attributes but not its CRS (final review, Codex).
+rsycEcodistrictsFromGeometry <- function(crs, extent, nrows, ncols, ecodistricts, fact,
+                                         ecodistrictsCrs = NULL) {
   r <- terra::rast(nrows = nrows, ncols = ncols, extent = terra::ext(extent), crs = crs)
   rsycRasteriseEcodistricts(ecodistricts, r, fact = fact)
 }
@@ -159,13 +169,14 @@ rsycSameGrid <- function(grid, r) {
 # overlap (rsycRasteriseEcodistricts(), `fact` x `fact` sub-cells). Cells with data (non-NA
 # pixel group) in no ecodistrict (an ecozone RSYC does not cover, edge cells; Review Focus 2)
 # take the most common ecodistrict over the cells with data (ties: the smaller ID), with a
-# message giving their number. Cells without data take that same default, whatever polygon
-# they lie in: curves are built only for the ecodistricts of cells with data (rsycSiteIDs()),
-# so a cell that gains data later gets an ecodistrict with curves. Stops when no cell with data
-# lies in an ecodistrict. The rasterisation is cached (reproducible::Cache, keyed on the
-# raster's geometry, the polygons, `fact` and `cacheExtra` (the module passes its version), not
-# the pixel-group values) in `cachePath` (default: reproducible's cache path option) unless
-# useCache is FALSE.
+# message giving their number. Curves are built only for the ecodistricts of cells with data
+# (rsycSiteIDs()), so a cell without data keeps its own ecodistrict when that ecodistrict holds
+# at least one cell with data, and otherwise (in no polygon, or in an ecodistrict without a
+# cell with data) takes the same default: a cell that gains data later always has an
+# ecodistrict with curves. Stops when no cell with data lies in an ecodistrict. The
+# rasterisation is cached (reproducible::Cache, keyed on the raster's geometry, the polygons
+# and their CRS, `fact` and `cacheExtra` (the module passes its version), not the pixel-group
+# values) in `cachePath` (default: reproducible's cache path option) unless useCache is FALSE.
 # Returns an integer vector without NA, one element per cell, with attributes "default" (the ID
 # given to the cells above) and "grid" (rsycGrid() of pixelGroupMap, checked by the classifier).
 rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRUE, cachePath = NULL,
@@ -178,6 +189,7 @@ rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRU
                nrows = terra::nrow(pixelGroupMap), ncols = terra::ncol(pixelGroupMap),
                ecodistricts = ecodistricts, fact = as.integer(fact))
   id <- if (isTRUE(useCache)) {
+    args$ecodistrictsCrs <- terra::crs(ecodistricts)  # WKT; not in the SpatVector's digest
     cargs <- c(list(rsycEcodistrictsFromGeometry), args,
                list(.functionName = "rsycSiteLayer",
                     .cacheExtra = c("largest overlap, modal sub-cells", "ecodistrict_id",
@@ -196,7 +208,9 @@ rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRU
   if (any(fill))
     message("yieldCurves_RSYC: ", sum(fill), " cell(s) of pixelGroupMap lie in no RSYC ",
             "ecodistrict; given the study area's most common ecodistrict, ", default)
-  id[fill | !data] <- default
+  # cells without data: their own ecodistrict if it has curves (a cell with data), else the default
+  keep <- !data & !is.na(id) & id %in% unique(id[data])
+  id[fill | (!data & !keep)] <- default
   attr(id, "default") <- default
   attr(id, "grid") <- rsycGrid(pixelGroupMap)
   id

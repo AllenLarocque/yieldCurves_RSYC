@@ -10,7 +10,7 @@ release `v20260923`) and converts total volume to merchantable volume with Boude
 Appendix 6 Table 14 through
 [CanadaForestAllometry](https://github.com/ptompalski/CanadaForestAllometry).
 
-**Status (0.2.0):** the `init` event publishes the curves, their provenance, the fallback rule and
+**Status (0.2.1):** the `init` event publishes the curves, their provenance, the fallback rule and
 a stand classifier for standInventory_LandR, from the study area's RSYC ecodistricts (RSYC's own
 boundary file, through `prepInputs()`) and the LandR species.
 
@@ -22,7 +22,9 @@ standInventory_LandR in the module list.
 1. `rsycSiteLayer()`: each cell of `pixelGroupMap` gets its RSYC ecodistrict (below).
 2. `rsycYieldCurves()` for every ecodistrict of the cells with data × every species of
    `species$speciesCode` → `yieldCurves` and `rsycCurveProvenance` (also written to
-   `outputPath(sim)/rsycCurveProvenance.csv`). Cached (`reproducible::Cache`, `cachePath(sim)`).
+   `outputPath(sim)/rsycCurveProvenance.csv`). Cached (`reproducible::Cache`, `cachePath(sim)`),
+   keyed on RSYC's version, CanadaForestAllometry's commit (the one `conversion` names; its version
+   if not installed from GitHub) and the module version.
 3. `curveFallbacks` = `makeCurveFallbacksRSYC(crosswalk)`; `standClassifier` =
    `makeRsycClassifier(site)`.
 
@@ -43,11 +45,16 @@ Each cell takes the ecodistrict covering most of it (5 × 5 sub-cells per cell, 
 rasterisation of yieldCurves_FEMIC's `femicRasteriseSite()`, copied). Cells with data (non-NA pixel
 group) that lie in no ecodistrict (an ecozone RSYC does not cover, edge cells) take the study area's
 most common ecodistrict (ties: the smaller ID), with a message giving their number, so no stand with
-a leading species is left without a curve. Cells without data at init take that same ecodistrict,
-whatever polygon they lie in (curves are built only for the ecodistricts of cells with data), so a
-cell that gains a pixel group later still has a curve. The polygons must have one row per
-ecodistrict, with whole-number IDs (init stops otherwise). The rasterisation is cached on the
-raster's geometry, the polygons and the module version.
+a leading species is left without a curve. Curves are built only for the ecodistricts of cells with
+data, so a cell without data at init keeps its own ecodistrict when that ecodistrict holds at least
+one cell with data, and otherwise (in no polygon, or in an ecodistrict without a cell with data)
+takes the study area's most common ecodistrict: a cell that gains a pixel group later always has a
+curve. Overlap is counted in sub-cells, each going to the polygon holding its centre: equal counts
+go to the smaller ID; a sub-cell whose centre lies exactly on an edge goes to one side as
+`terra::rasterize()` decides, so a cell split exactly down its middle is not a tie (15 sub-cells
+against 10). The polygons must have one row per ecodistrict, with whole-number IDs (init stops
+otherwise). The rasterisation is cached on the raster's geometry, the polygons and their CRS, and
+the module version.
 
 ### Stand classifier (`makeRsycClassifier()`)
 
@@ -83,7 +90,7 @@ builds one curve for every (RSYC ecodistrict) x (LandR species), one row per cur
 | `volume` | merchantable volume (m³/ha) from `volumeTotal`, Boudewyn Table 14; 0 below the table's `volmin` |
 | `source` | `RSYC <package version> / <model_version>`, today `RSYC 0.2.0 / v20260923` |
 | `native` | `volumeTotal` |
-| `conversion` | `Boudewyn2007 App6 T14 / CanadaForestAllometry@953d980` |
+| `conversion` | `Boudewyn2007 App6 T14 / CanadaForestAllometry@953d980`; where Table 14 lacks the genus, followed by e.g. `; GENH for MB/5/BETU (no Table 14 row)` |
 | `utilisation` | `CanFI/<jurisdiction>`, e.g. `CanFI/BC`, as biomass_yieldTablesWS3 records its Boudewyn curves |
 | `volumeBasis` | `unknown` (Boudewyn's gross/net basis is not settled) |
 
@@ -111,8 +118,9 @@ carry their parents' IDs. Where RSYC splits an ecozone in two (e.g. `Boreal Shie
 An ecodistrict that RSYC has no national ecodistrict curve for stops, naming it.
 
 `rsycYieldCurves()` also returns the `provenance` table (`curveID`, `response`, `model_id`,
-`strata_level`, `step`), one row per curve and response; the module publishes it as
-`rsycCurveProvenance`.
+`strata_level`, `step`, `conversionGenus`), one row per curve and response; the module publishes it
+as `rsycCurveProvenance`. `conversionGenus` is the Table 14 genus the volume was converted with
+(below; `NA` on the `agb` rows).
 
 ### Merchantable volume (`rsycMerchVolume()`)
 
@@ -123,8 +131,18 @@ Table 14 reads only the genus, so the genus is passed as `<GENUS>.SPP` (e.g. `PI
 `GENC.SPP`), the genus form that the package's species-code standardisation accepts. Below Table 14's
 `volmin` the function would extrapolate (with a warning); here merchantable volume is 0 there
 instead, so `volume` never exceeds `volumeTotal`. Where Table 14 has the coefficients but no
-`volmin` (a few rows, e.g. ON / ecozone 6 / THUJ), the conversion is used without a threshold. A (jurisdiction, ecozone, genus) that Table 14 has
-no row for stops, naming every such key (e.g. `BC/1/PICE`).
+`volmin` (a few rows, e.g. ON / ecozone 6 / THUJ), the conversion is used without a threshold.
+
+Where Table 14 has no row for the (jurisdiction, ecozone, genus), the curve converts with the
+generic genus of the species' group for the same jurisdiction and ecozone (`GENC` for conifers,
+`GENH` for broadleaves), so that a gap does not stop init for an ecodistrict × species pair that may
+hold no stand. The substitution is recorded in `rsycCurveProvenance$conversionGenus`, appended to
+the curve's `conversion` and reported in a message. Init stops only when the generic row is missing
+too, naming every such combination (e.g. `BC/1/PICE (nor BC/1/GENC)`). For BC, RSYC's national
+curves hit no gap in ecozones 4, 9, 12 and 14 (where RSYC has no species curve, e.g. `THUJ.PLI` in
+ecozone 9, the group curve already converts with `GENC`); among all national ecodistricts, the
+substitution applies to e.g. MB / ecozone 5 / BETU (converted with `GENH`), while AB / ecozone 14 /
+THUJ and TSUG stop, since AB has no `GENC` row there.
 
 ### Species crosswalk
 
@@ -149,7 +167,7 @@ is in the same group, alphabetically (reason `"group"`); then `resolveCurves()`'
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `jurisdiction` | `"BC"` | jurisdiction whose Table 14 rows convert total to merchantable volume |
+| `jurisdiction` | `"BC"` | jurisdiction whose Table 14 rows convert total to merchantable volume (the group's generic genus where a genus has no row) |
 | `maxCurveAge` | `300L` | oldest curve age |
 | `holdAfterAge` | `150L` | values beyond this age are held at their value at this age |
 | `.useCache` | `FALSE` | event caching (not used: init caches the rasterisation and curves itself) |
@@ -159,7 +177,7 @@ is in the same group, alphabetically (reason `"group"`); then `resolveCurves()`'
 | Object | Class | Content |
 |---|---|---|
 | `yieldCurves` | `data.table` | the curves (above) |
-| `rsycCurveProvenance` | `data.table` | the RSYC model, level and step behind each curve and response |
+| `rsycCurveProvenance` | `data.table` | the RSYC model, level and step behind each curve and response, and the Table 14 genus of the volume conversion |
 | `curveFallbacks` | `function` | `function(curveID, available)` (`makeCurveFallbacksRSYC()`) |
 | `standClassifier` | `function` | stand classifier for standInventory_LandR (`makeRsycClassifier()`) |
 
