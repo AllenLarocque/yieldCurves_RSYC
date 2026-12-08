@@ -1,17 +1,13 @@
 library(data.table)
 
-test_that("leading species: largest summed B per pixel group; ties by species code (C locale)", {
-  cd <- data.table(pixelGroup = c(1L, 1L, 1L, 2L, 2L, 3L),
-                   speciesCode = factor(c("Popu_tre", "Pice_mar", "Pice_mar", "Pinu_con", "Abie_las", "Popu_tre"),
-                                        levels = c("Popu_tre", "Pinu_con", "Pice_mar", "Abie_las")),
-                   age = 10L, B = c(500L, 300L, 300L, 400L, 400L, 0L))
-  ls <- rsycLeadingSpecies(cd)
-  expect_identical(names(ls), c("pixelGroup", "speciesCode"))
-  expect_identical(ls$pixelGroup, 1:3)
-  ## 1: Pice_mar 600 over Popu_tre 500; 2: a tie, Abie_las first (not the factor's level order);
-  ## 3: no biomass, NA
-  expect_identical(ls$speciesCode, c("Pice_mar", "Abie_las", NA))
-  expect_error(rsycLeadingSpecies(cd[, -"B"]), "B")
+test_that("classifier: the species is the inventory's leadingSpecies, not recomputed from cohortData", {
+  r <- toyRaster(c(rep(1L, 8), rep(2L, 8)))
+  site <- suppressMessages(rsycSiteLayer(r, toyEcodistricts(), useCache = FALSE))
+  cd <- data.table(pixelGroup = 1:2, speciesCode = factor(c("Pice_mar", "Pinu_con")), age = 40L, B = 5000L)
+  inv <- toyInventory(cd, r)
+  inv[standID == 2L, leadingSpecies := "Abie_las"]  # as if the inventory's rule chose another
+  res <- makeRsycClassifier(site)(inv, cd[0L], r)    # cohortData is not read
+  expect_identical(unique(res$curveID[9:16]), c("RSYC|962|Abie_las", "RSYC|981|Abie_las"))
 })
 
 test_that("classifier: curveID RSYC|<ecodistrict>|<species>, stratum <ecodistrict>|<species>, per pixel", {
@@ -74,10 +70,24 @@ test_that("classifier: NA where the inventory has no leading species; stops on m
   res0 <- f(inv[0L], cd, r)
   expect_identical(nrow(res0), 0L)
   expect_type(res0$curveID, "character")
-  ## an inventory pixel with a leading species but no cohort biomass
-  cdNo <- cd[pixelGroup == 2L]
-  expect_error(f(inv, cdNo, r), "leading species in the inventory but no biomass")
-  expect_error(f(inv, cd, terra::rast(nrows = 2, ncols = 2, vals = 1L)), "made for another raster")
+})
+
+test_that("classifier: stops when pixelGroupMap is not on the init grid (shifted, resized, other CRS)", {
+  r <- toyRaster()
+  site <- suppressMessages(rsycSiteLayer(r, toyEcodistricts(), useCache = FALSE))
+  cd <- data.table(pixelGroup = 1:16, speciesCode = factor("Pinu_con"), age = 60L, B = 4000L)
+  f <- makeRsycClassifier(site)
+  inv <- toyInventory(cd, r)
+  ## same cell count, shifted 200 m east: re-rasterising would give cell 1 ecodistrict 1000
+  rs <- terra::shift(r, dx = 200)
+  expect_identical(suppressMessages(rsycSiteLayer(rs, toyEcodistricts(), useCache = FALSE))[1L], 1000L)
+  expect_error(f(inv, cd, rs), "not on the grid.*extent")
+  expect_error(f(inv, cd, terra::rast(nrows = 2, ncols = 8, xmin = 1e6, xmax = 1e6 + 400, ymin = 1e6,
+                                      ymax = 1e6 + 400, crs = "EPSG:3978", vals = 1L)),
+               "not on the grid.*2 x 8 cells, not 4 x 4")
+  expect_error(f(inv, cd, toyRaster(crs = "EPSG:3005")), "not on the grid.*another CRS")
+  ## the same grid with other values is fine
+  expect_silent(f(inv, cd, toyRaster(16:1)))
 })
 
 test_that("classifier: its environment holds only what it needs (no module or simList)", {
@@ -86,20 +96,21 @@ test_that("classifier: its environment holds only what it needs (no module or si
   f <- makeRsycClassifier(site)
   e <- environment(f)
   expect_identical(parent.env(e), globalenv())
-  expect_setequal(ls(e, all.names = TRUE), c("site", "default", "reported", "rsycLeadingSpecies"))
-  expect_error(makeRsycClassifier(rep(NA_integer_, 4)), "no cell")
+  expect_setequal(ls(e, all.names = TRUE), c("site", "grid", "rsycSameGrid", "rsycGrid"))
+  expect_error(makeRsycClassifier(rep(962L, 16)), "grid")
+  bad <- site
+  bad[1L] <- NA_integer_
+  expect_error(makeRsycClassifier(bad), "not NA")
   expect_error(makeRsycClassifier("a"), "integer")
 })
 
-test_that("classifier: a pixel without an ecodistrict at init (no data then) takes the default, with a message", {
-  r0 <- toyRaster(c(NA, 2:16))
+test_that("classifier: a cell without data at init inside a polygon takes the default, which has curves", {
+  r0 <- toyRaster(c(1:2, NA, 4:6, NA, 8:16))  # cells 3 and 7 (ecodistrict 1000) have no data
   site <- suppressMessages(rsycSiteLayer(r0, toyEcodistricts(), useCache = FALSE))
-  site[1L] <- NA_integer_  # as if the cell had no polygon and no data at init
-  r <- toyRaster()
+  expect_identical(site[c(3L, 7L)], c(962L, 962L))
+  expect_identical(rsycSiteIDs(site, r0), c(962L, 981L))  # no curves for 1000
+  r <- toyRaster()  # the cells gain data later
   cd <- data.table(pixelGroup = 1:16, speciesCode = factor("Pinu_con"), age = 60L, B = 4000L)
-  f <- makeRsycClassifier(site)
-  inv <- toyInventory(cd, r)
-  expect_message(res <- f(inv, cd, r), "1 pixel\\(s\\) had no RSYC ecodistrict at init.*962")
-  expect_identical(res$curveID[1L], "RSYC|962|Pinu_con")
-  expect_silent(f(inv, cd, r))  # reported once while the count is unchanged
+  res <- makeRsycClassifier(site)(toyInventory(cd, r), cd, r)
+  expect_identical(res$curveID[c(3L, 7L)], rep("RSYC|962|Pinu_con", 2))
 })

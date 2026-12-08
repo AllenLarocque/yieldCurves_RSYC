@@ -19,8 +19,10 @@ rsycCheckSha256 <- function(file, sha256 = rsycEcostratSha256()) {
   got <- digest::digest(file = file, algo = "sha256")
   if (!identical(got, sha256))
     stop("yieldCurves_RSYC: the RSYC boundary file ", file, " has SHA-256 ", got,
-         ", not the pinned ", sha256, " (release ecostrat-v2); delete it to download it again",
-         call. = FALSE)
+         ", not the pinned ", sha256, " (release ecostrat-v2). If a shared input folder is set ",
+         "(reproducible.inputPaths), this file is a link to the copy there: that shared copy ",
+         "must be replaced, by the owner of the folder; otherwise delete this file so that it ",
+         "is downloaded again", call. = FALSE)
   invisible(TRUE)
 }
 
@@ -44,15 +46,25 @@ rsycPrepEcodistricts <- function(destinationPath, sha256 = rsycEcostratSha256())
 }
 
 # rsycCheckEcodistricts(v): v (SpatVector or sf) as a SpatVector with one integer column,
-# ecodistrict_id; stops when the column is missing or holds NA.
+# ecodistrict_id; stops when the column is missing, holds NA or a value that is not a whole
+# number, or names an ecodistrict on more than one row (the largest-overlap rule counts each
+# row on its own, so a split ecodistrict could lose cells it holds most of).
 rsycCheckEcodistricts <- function(v) {
   if (!inherits(v, "SpatVector")) v <- terra::vect(v)
   idc <- rsycEcodistrictIdCol()
   if (!idc %in% names(v))
     stop("yieldCurves_RSYC: the ecodistrict polygons lack column ", idc, call. = FALSE)
-  id <- suppressWarnings(as.integer(v[[idc, drop = TRUE]]))
-  if (anyNA(id))
-    stop("yieldCurves_RSYC: the ecodistrict polygons have NA or non-integer ", idc, call. = FALSE)
+  raw <- v[[idc, drop = TRUE]]
+  num <- suppressWarnings(as.numeric(as.character(raw)))
+  if (anyNA(num) || any(num != round(num)) || any(abs(num) > .Machine$integer.max))
+    stop("yieldCurves_RSYC: the ecodistrict polygons have NA or non-whole-number ", idc,
+         " values", call. = FALSE)
+  id <- as.integer(num)
+  dup <- unique(id[duplicated(id)])
+  if (length(dup))
+    stop("yieldCurves_RSYC: the ecodistrict polygons list ", idc, " on more than one row (make ",
+         "each ecodistrict one, multipart, polygon): ", paste(sort(dup), collapse = ", "),
+         call. = FALSE)
   out <- v[, idc]
   terra::values(out) <- data.frame(ecodistrict_id = id)
   out
@@ -115,18 +127,44 @@ rsycMode <- function(x) {
   u[which.max(tabulate(match(x, u)))]  # which.max takes the first maximum: the smallest value
 }
 
-# rsycSiteLayer(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRUE, cachePath = NULL):
+# rsycGrid(r): the geometry of raster r (CRS as WKT, extent, rows, columns), to compare later
+# rasters with (rsycSameGrid()).
+rsycGrid <- function(r) list(crs = terra::crs(r), extent = as.vector(terra::ext(r)),
+                             nrows = terra::nrow(r), ncols = terra::ncol(r))
+
+# rsycSameGrid(grid, r): "" when raster r has the geometry `grid` (rsycGrid()), else a
+# description of the first difference.
+rsycSameGrid <- function(grid, r) {
+  g <- rsycGrid(r)
+  if (g$nrows != grid$nrows || g$ncols != grid$ncols)
+    return(sprintf("%d x %d cells, not %d x %d", g$nrows, g$ncols, grid$nrows, grid$ncols))
+  tol <- 1e-6 * max(abs(grid$extent[2] - grid$extent[1]), abs(grid$extent[4] - grid$extent[3]))
+  if (any(abs(g$extent - grid$extent) > tol))
+    return(paste0("extent ", paste(format(g$extent, digits = 10), collapse = ", "), ", not ",
+                  paste(format(grid$extent, digits = 10), collapse = ", ")))
+  if (!identical(g$crs, grid$crs) &&
+      !isTRUE(tryCatch(terra::same.crs(g$crs, grid$crs), error = function(e) FALSE)))
+    return("another CRS")
+  ""
+}
+
+# rsycSiteLayer(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRUE, cachePath = NULL,
+#               cacheExtra = NULL):
 # the RSYC ecodistrict (integer ecodistrict_id) of each cell of pixelGroupMap, by largest
 # overlap (rsycRasteriseEcodistricts(), `fact` x `fact` sub-cells). Cells with data (non-NA
 # pixel group) in no ecodistrict (an ecozone RSYC does not cover, edge cells; Review Focus 2)
-# take the most common ecodistrict over the cells with data (ties: the smallest ID), with a
-# message giving their number. Cells without data keep their polygon's ID or NA. Stops when no
-# cell with data lies in an ecodistrict. The rasterisation is cached (reproducible::Cache,
-# keyed on the raster's geometry, the polygons and `fact`, not the pixel-group values) in
-# `cachePath` (default: reproducible's cache path option) unless useCache is FALSE.
-# Returns an integer vector, one element per cell, with attribute "default" (the ID given to
-# the cells with data in no ecodistrict).
-rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRUE, cachePath = NULL) {
+# take the most common ecodistrict over the cells with data (ties: the smaller ID), with a
+# message giving their number. Cells without data take that same default, whatever polygon
+# they lie in: curves are built only for the ecodistricts of cells with data (rsycSiteIDs()),
+# so a cell that gains data later gets an ecodistrict with curves. Stops when no cell with data
+# lies in an ecodistrict. The rasterisation is cached (reproducible::Cache, keyed on the
+# raster's geometry, the polygons, `fact` and `cacheExtra` (the module passes its version), not
+# the pixel-group values) in `cachePath` (default: reproducible's cache path option) unless
+# useCache is FALSE.
+# Returns an integer vector without NA, one element per cell, with attributes "default" (the ID
+# given to the cells above) and "grid" (rsycGrid() of pixelGroupMap, checked by the classifier).
+rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRUE, cachePath = NULL,
+                          cacheExtra = NULL) {
   if (!inherits(pixelGroupMap, "SpatRaster"))
     stop("yieldCurves_RSYC: pixelGroupMap must be a SpatRaster, got ", class(pixelGroupMap)[1],
          call. = FALSE)
@@ -137,7 +175,8 @@ rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRU
   id <- if (isTRUE(useCache)) {
     cargs <- c(list(rsycEcodistrictsFromGeometry), args,
                list(.functionName = "rsycSiteLayer",
-                    .cacheExtra = c("largest overlap, modal sub-cells", "ecodistrict_id")))
+                    .cacheExtra = c("largest overlap, modal sub-cells", "ecodistrict_id",
+                                    as.character(cacheExtra))))
     if (!is.null(cachePath)) cargs$cachePath <- cachePath
     as.integer(do.call(reproducible::Cache, cargs))  # without Cache's attributes
   } else {
@@ -149,12 +188,12 @@ rsycSiteLayer <- function(pixelGroupMap, ecodistricts, fact = 5L, useCache = TRU
     stop("yieldCurves_RSYC: no cell of pixelGroupMap with data lies in an RSYC ecodistrict; ",
          "the study area must overlap RSYC's forested ecozones", call. = FALSE)
   fill <- data & is.na(id)
-  if (any(fill)) {
-    id[fill] <- default
+  if (any(fill))
     message("yieldCurves_RSYC: ", sum(fill), " cell(s) of pixelGroupMap lie in no RSYC ",
             "ecodistrict; given the study area's most common ecodistrict, ", default)
-  }
+  id[fill | !data] <- default
   attr(id, "default") <- default
+  attr(id, "grid") <- rsycGrid(pixelGroupMap)
   id
 }
 

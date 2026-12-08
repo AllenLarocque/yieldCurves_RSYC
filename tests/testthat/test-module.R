@@ -103,7 +103,8 @@ test_that("rsycPrepEcodistricts(): prepInputs() of the gpkg, SHA-256 checked, la
   expect_s4_class(v, "SpatVector")
   expect_identical(sort(v$ecodistrict_id), c(962L, 981L, 1000L))
   expect_true(file.exists(file.path(dp, "RSYC_ecostrat.gpkg")))
-  expect_error(suppressMessages(suppressWarnings(rsycPrepEcodistricts(dp))), "SHA-256")
+  expect_error(suppressMessages(suppressWarnings(rsycPrepEcodistricts(dp))),
+               "SHA-256.*shared copy\\s+must be replaced, by the owner")
   ## the pinned values
   expect_identical(rsycEcostratSha256(), "e425818f3c1db682f21a6eec6bebf4397761db46b08b13b8c4d3c780dc0d87a4")
   expect_identical(rsycEcostratUrl(),

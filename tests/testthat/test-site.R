@@ -12,12 +12,16 @@ test_that("site layer: cells without data (NA pixel group) are not filled or cou
   r <- toyRaster(c(1:3, NA, 5:16))  # cell 4 (no polygon) is not in the study area
   expect_message(s <- rsycSiteLayer(r, toyEcodistricts(), useCache = FALSE),
                  "1 cell\\(s\\) of pixelGroupMap lie in no RSYC ecodistrict")
-  expect_true(is.na(s[4L]))
+  expect_identical(s[4L], 962L)  # without data: the default, not counted
   expect_identical(s[8L], 962L)
+  expect_false(anyNA(s))
   ## a study area entirely in polygons: no message, and only its ecodistricts are listed
   r2 <- toyRaster(c(rep(NA, 8), 9:16))
   expect_silent(s2 <- rsycSiteLayer(r2, toyEcodistricts(), useCache = FALSE))
   expect_identical(rsycSiteIDs(s2, r2), c(962L, 981L))
+  ## the north half (no data) takes the default, 962, even in 1000 (cells 3, 7)
+  expect_identical(as.vector(s2[1:8]), rep(962L, 8))
+  expect_identical(attr(s2, "grid"), rsycGrid(r2))
 })
 
 test_that("site layer: a cell takes the ecodistrict with the largest overlap, not the one at its centre", {
@@ -54,6 +58,12 @@ test_that("site layer: stops without the ID column or when no cell is in any eco
   v <- toyEcodistricts()
   v$ecodistrict_id <- NULL
   expect_error(rsycSiteLayer(toyRaster(), v, useCache = FALSE), "ecodistrict_id")
+  v2 <- toyEcodistricts()
+  v2$ecodistrict_id <- c(962.5, 981, 1000)
+  expect_error(rsycSiteLayer(toyRaster(), v2, useCache = FALSE), "non-whole-number ecodistrict_id")
+  v3 <- toyEcodistricts()
+  v3$ecodistrict_id <- c(962L, 981L, 962L)
+  expect_error(rsycSiteLayer(toyRaster(), v3, useCache = FALSE), "more than one row.*962")
   far <- terra::vect("POLYGON ((0 0, 100 0, 100 100, 0 100, 0 0))", crs = "EPSG:3978")
   far$ecodistrict_id <- 191L
   expect_error(rsycSiteLayer(toyRaster(), far, useCache = FALSE), "no cell of pixelGroupMap")
@@ -71,4 +81,7 @@ test_that("site layer: the rasterisation is cached on the raster geometry and th
   expect_identical(length(unique(reproducible::showCache(cp, verbose = -1)$cacheId)), n1)
   expect_identical(s1, s2)
   expect_identical(s1, suppressMessages(rsycSiteLayer(toyRaster(), toyEcodistricts(), useCache = FALSE)))
+  ## another code version (cacheExtra): a new cache entry
+  suppressMessages(rsycSiteLayer(toyRaster(), toyEcodistricts(), cachePath = cp, cacheExtra = "v2"))
+  expect_identical(length(unique(reproducible::showCache(cp, verbose = -1)$cacheId)), n1 + 1L)
 })

@@ -36,14 +36,18 @@ The boundaries are the layer `ecodistricts` of RSYC's `RSYC_ecostrat.gpkg` (rele
 672 ecodistricts in the 12 forested ecozones, ID column `ecodistrict_id`; layers `ecozones`,
 `ecoprovinces`, `ecoregions` and `ecodistricts`). When `rsycEcodistricts` is not supplied,
 `.inputObjects` reads it with `prepInputs()` into `inputPath(sim)` and checks the file's SHA-256
-against the pinned `e425818f3c1db682f21a6eec6bebf4397761db46b08b13b8c4d3c780dc0d87a4`.
+against the pinned `e425818f3c1db682f21a6eec6bebf4397761db46b08b13b8c4d3c780dc0d87a4` (on a
+mismatch, init stops; with a shared input folder, the shared copy must be replaced by its owner).
 
 Each cell takes the ecodistrict covering most of it (5 × 5 sub-cells per cell, the largest-overlap
 rasterisation of yieldCurves_FEMIC's `femicRasteriseSite()`, copied). Cells with data (non-NA pixel
 group) that lie in no ecodistrict (an ecozone RSYC does not cover, edge cells) take the study area's
 most common ecodistrict (ties: the smaller ID), with a message giving their number, so no stand with
-a leading species is left without a curve. The rasterisation is cached on the raster's geometry and
-the polygons.
+a leading species is left without a curve. Cells without data at init take that same ecodistrict,
+whatever polygon they lie in (curves are built only for the ecodistricts of cells with data), so a
+cell that gains a pixel group later still has a curve. The polygons must have one row per
+ecodistrict, with whole-number IDs (init stops otherwise). The rasterisation is cached on the
+raster's geometry, the polygons and the module version.
 
 ### Stand classifier (`makeRsycClassifier()`)
 
@@ -57,10 +61,10 @@ the polygons.
 
 Per pixel, as yieldCurves_FEMIC's classifier does with the BEC zone: the ecodistrict is the
 pixel's own cell's, so a pixel group spanning two ecodistricts gets two curveIDs (ws3 splits stands
-by curveID). The species is the leading species of the pixel's group from the current `cohortData`
-(`rsycLeadingSpecies()`: largest summed B, ties by species code in C-locale order, as
-standInventory_LandR's `leadingSpecies`), so a stand's curve follows succession. Rows without a
-leading species get `NA`. A species planted later, not in `species`, has no published curve; ws3's
+by curveID). The species is the inventory's `leadingSpecies`, which standInventory_LandR derives
+from the cohorts at each build, so a stand's curve follows succession. Rows without a leading
+species get `NA`. The classifier stops if `pixelGroupMap` is not on the grid (CRS, extent, rows,
+columns) the ecodistricts were rasterised to at init. A species planted later, not in `species`, has no published curve; ws3's
 `resolveCurves()` then uses `curveFallbacks`.
 
 ## The yield curves

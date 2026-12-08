@@ -91,8 +91,8 @@ defineModule(sim, list(
                   desc = paste("standClassifier(standInventory, cohortData, pixelGroupMap) for",
                                "standInventory_LandR: fills stratum <ecodistrict_id>|<speciesCode>",
                                "and curveID RSYC|<ecodistrict_id>|<speciesCode> from each pixel's own",
-                               "RSYC ecodistrict and the leading species of its",
-                               "pixel group's LandR cohorts (makeRsycClassifier())."))
+                               "RSYC ecodistrict and the inventory's leadingSpecies",
+                               "(makeRsycClassifier())."))
   )
 ))
 
@@ -121,7 +121,10 @@ InitRSYC <- function(sim) {
   ## this module's folder: the module path may hold several folders (moduleDir(), R/moduleDir.R)
   crosswalk <- readRsycCrosswalk(file.path(moduleDir(modulePath(sim), currentModule(sim)), "data",
                                            "speciesCrosswalk.csv"))
-  site <- rsycSiteLayer(sim$pixelGroupMap, sim$rsycEcodistricts, cachePath = cachePath(sim))
+  modVersion <- paste("yieldCurves_RSYC",
+                      as.character(moduleMetadata(sim, currentModule(sim))$version))
+  site <- rsycSiteLayer(sim$pixelGroupMap, sim$rsycEcodistricts, cachePath = cachePath(sim),
+                        cacheExtra = modVersion)
   ids <- rsycSiteIDs(site, sim$pixelGroupMap)
   spp <- sort(unique(as.character(sim$species$speciesCode)), method = "radix")
   res <- reproducible::Cache(
@@ -131,7 +134,7 @@ InitRSYC <- function(sim) {
     .functionName = "rsycYieldCurves",
     .cacheExtra = c(paste("RSYC", utils::packageVersion("RSYC")),
                     paste("CanadaForestAllometry", utils::packageVersion("CanadaForestAllometry")),
-                    paste("yieldCurves_RSYC", as.character(moduleMetadata(sim, currentModule(sim))$version))))
+                    modVersion))
   sim$yieldCurves <- res$yieldCurves
   sim$rsycCurveProvenance <- res$provenance
   dir.create(outputPath(sim), recursive = TRUE, showWarnings = FALSE)
