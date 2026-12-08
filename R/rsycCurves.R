@@ -73,7 +73,10 @@ rsycSpeciesFor <- function(speciesCode, crosswalk) {
 #   step "species": the species' RSYC code at the ecodistrict, its ecoregion, ecoprovince, ecozone;
 #   step "group":   its group curve ("coniferous"/"broadleaf") at the same four levels;
 #   step "generic": the "generic" curve at the same four levels.
-# The response's step is found separately for agb and volume (RSYC does not always have both).
+# Per response: the step and level are found separately for agb and for volume, so each
+# quantity comes from the finest curve RSYC has for it (RSYC does not always have both; e.g.
+# TSUG.MER has volume curves only, so a Tsug_mer curve can take volume from its species curve
+# and biomass from the coniferous group curve). The provenance has one row per response.
 # Each ecodistrict's ecoregion, ecoprovince and ecozone come from RSYC's own ecodistrict rows
 # (each carries its parents' IDs; the ecozone curve is the one named by the first part of its
 # strata_id, so the two curves of a split ecozone, e.g. "Boreal Shield East" and

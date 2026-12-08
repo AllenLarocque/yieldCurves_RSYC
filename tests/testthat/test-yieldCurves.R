@@ -72,3 +72,12 @@ test_that("rsycYieldCurves(): parameter checks", {
   expect_error(rsycYieldCurves(integer(), "Pice_mar", cw, "BC", 300L, 150L), "ecodistrictIDs")
   expect_error(rsycYieldCurves(962L, character(), cw, "BC", 300L, 150L), "speciesCode")
 })
+
+test_that("rsycYieldCurves(): Thuj_occ in ecodistrict 413 with jurisdiction ON validates (Table 14 volmin NA)", {
+  res <- rsycYieldCurves(413L, "Thuj_occ", moduleCrosswalk(), "ON", 300L, 150L)
+  yc <- res$yieldCurves
+  expect_silent(integrationSchemas::validateYieldCurves(yc))
+  expect_false(anyNA(yc$volume))
+  expect_true(all(yc$volume <= yc$volumeTotal))
+  expect_identical(unique(yc$utilisation), "CanFI/ON")
+})

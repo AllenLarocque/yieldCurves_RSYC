@@ -25,7 +25,7 @@ defineModule(sim, list(
   timeunit = "year",
   citation = list("citation.bib"),
   documentation = list("README.md"),
-  reqdPkgs = list("data.table", "RSYC (== 0.2.0)",
+  reqdPkgs = list("data.table", "SpaDES.core", "terra", "RSYC (== 0.2.0)",
                   "ptompalski/CanadaForestAllometry@953d980d94a61789e693d28b183cdd84bfd001d6",
                   "AllenLarocque/integrationSchemas@10e542c34c326820d4dd20d374f117730c82744a (>= 0.5.0)"),
   parameters = bindrows(

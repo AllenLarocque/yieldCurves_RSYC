@@ -41,8 +41,10 @@ value is held at its `holdAfterAge` value.
 ### Which RSYC curve (`rsycSelectModels()`)
 
 National curves only (`scale == "national"`, as `RSYC::predict_rsyc()`); RSYC's 150 km tiles are
-not used. For each ecodistrict, species and response (`agb` and `volume` separately), the first
-curve found in this order:
+not used. Per response: for each ecodistrict and species, the curve is chosen separately for `agb`
+and for `volume` (each from the finest curve RSYC has for it; e.g. TSUG.MER has volume curves only, so
+a `Tsug_mer` curve takes its volume from the species curve and its biomass from the `coniferous`
+curve), the first found in this order:
 
 1. step `species`: the species' RSYC code at the ecodistrict, then its ecoregion, ecoprovince,
    ecozone;
@@ -67,7 +69,8 @@ genus for `species` and `generic` curves, `GENC` (conifer) or `GENH` (broadleaf)
 Table 14 reads only the genus, so the genus is passed as `<GENUS>.SPP` (e.g. `PICE.SPP`,
 `GENC.SPP`), the genus form that the package's species-code standardisation accepts. Below Table 14's
 `volmin` the function would extrapolate (with a warning); here merchantable volume is 0 there
-instead, so `volume` never exceeds `volumeTotal`. A (jurisdiction, ecozone, genus) that Table 14 has
+instead, so `volume` never exceeds `volumeTotal`. Where Table 14 has the coefficients but no
+`volmin` (a few rows, e.g. ON / ecozone 6 / THUJ), the conversion is used without a threshold. A (jurisdiction, ecozone, genus) that Table 14 has
 no row for stops, naming every such key (e.g. `BC/1/PICE`).
 
 ### Species crosswalk
@@ -124,4 +127,13 @@ This module is licensed under the GNU General Public Licence, version 3 (`LICENS
 Offline, from RSYC's own table (nothing is downloaded; no test reads or writes the shared input
 folder, see `tests/testthat/helper-isolation.R`):
 
-`Rscript -e 'testthat::test_dir("tests/testthat")'`
+```sh
+R_LIBS_USER= Rscript --vanilla \
+  -e ".libPaths(c('~/.local/share/R/yieldslot-dev/packages', '~/.local/share/R/harvestIntegration/packages/x86_64-pc-linux-gnu/4.5', '/workspace/WS3_LandR/packages'))" \
+  -e 'testthat::test_dir("tests/testthat")'
+```
+
+The libraries must hold RSYC 0.2.0, CanadaForestAllometry (commit 953d980), integrationSchemas,
+LandR, data.table, SpaDES.core, withr and testthat (in this container the first library holds the
+first three, the second the rest except testthat, which is read from the third). The module is not a
+package, so `testthat::test_local()` does not apply.

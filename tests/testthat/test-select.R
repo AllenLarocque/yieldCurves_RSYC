@@ -89,3 +89,16 @@ test_that("an ecodistrict unknown to RSYC stops, naming it", {
                                 rsycSpeciesFor("Pice_mar", moduleCrosswalk())),
                "99999, 88888")
 })
+
+test_that("per response: volume and biomass each from their finest curve (Tsug_mer, ecodistrict 1002, BC)", {
+  # RSYC has TSUG.MER volume curves only: volume from the species curve, biomass from the group curve
+  sel <- rsycSelectModels(RSYC::RSYC_models, 1002L, rsycSpeciesFor("Tsug_mer", moduleCrosswalk()))
+  v <- sel1(sel, 1002L, "Tsug_mer", "volume")
+  a <- sel1(sel, 1002L, "Tsug_mer", "agb")
+  expect_identical(c(v$step, v$strata_level, v$species, v$genus), c("species", "ecodistrict", "TSUG.MER", "TSUG"))
+  expect_identical(c(a$step, a$strata_level, a$species), c("group", "ecodistrict", "coniferous"))
+  pv <- rsycYieldCurves(1002L, "Tsug_mer", moduleCrosswalk(), "BC", 300L, 150L)$provenance
+  expect_identical(pv[order(response), list(response, step, strata_level)],
+                   data.table::data.table(response = c("agb", "volume"), step = c("group", "species"),
+                                          strata_level = c("ecodistrict", "ecodistrict")))
+})
